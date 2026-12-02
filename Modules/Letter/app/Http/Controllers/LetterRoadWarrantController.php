@@ -209,6 +209,7 @@ class LetterRoadWarrantController extends Controller
         }
 
         if ($saveRoadWarrant) {
+            $this->syncCheckpoints($roadwarrant_uuid);
             return back()->with('success', 'Anda berhasil membuat SPJ AKAP');
         }
 
@@ -421,6 +422,7 @@ class LetterRoadWarrantController extends Controller
         });
 
         if ($editRoadWarrant) {
+            $this->syncCheckpoints($uuid);
             return back()->with('success', 'Anda berhasil edit data SPJ AKAP');
         }
 
@@ -759,6 +761,29 @@ class LetterRoadWarrantController extends Controller
         }
 
         return back()->with('failed', 'Close SPJ Gagal!');
+    }
+
+    /**
+     * Creates the checkpoint QR of the SPJ's manifests in j99-backend-ci4, or reshapes
+     * them after an edit (backend docs/crewapps/CHECKPOINT_PHASE5_API.md). Never blocks
+     * the SPJ: if this fails, the backend creates them when the manifest is first opened.
+     */
+    private function syncCheckpoints($roadwarrantUuid)
+    {
+        try {
+            $response = $this->client->request('POST', env('BE_BASEURL') . '/v2/manifest/checkpoints/sync', [
+                'headers'     => ['X-API-KEY' => env('BE_OPS_API_TOKEN')],
+                'form_params' => ['roadwarrant_uuid' => $roadwarrantUuid],
+            ]);
+            $body = json_decode($response->getBody(), true);
+            foreach (($body['data']['manifests'] ?? []) as $manifest) {
+                if (isset($manifest['skipped'])) {
+                    Log::warning('Checkpoint SPJ '.$roadwarrantUuid.' manifest '.$manifest['manifest_uuid'].' dilewati: '.$manifest['skipped']);
+                }
+            }
+        } catch (\Exception $e) {
+            Log::error('Checkpoint SPJ '.$roadwarrantUuid.' gagal dibuat: '.$e->getMessage());
+        }
     }
 
     public function setCloseSpj($raw)

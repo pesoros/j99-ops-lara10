@@ -9,11 +9,11 @@
   </div>
 @endif
 
-@if (session('failed'))
+@if (session('failed') || $errors->any())
   <div class="alert alert-danger alert-dismissible">
   <button type="button" class="close" data-dismiss="alert" aria-hidden="true">&times;</button>
   <h5><i class="icon fas fa-ban"></i> Gagal!</h5>
-  {{ session('failed') }}
+  {{ session('failed') ?: $errors->first() }}
   </div>
 @endif
   <div class="row">
@@ -88,6 +88,7 @@
                   <th>Deskripsi</th>
                   <th>Tanggal lapor</th>
                   <th>SPK</th>
+                  @if (permissionCheck('edit'))<th class="no-print">Aksi</th>@endif
                 </tr>
                 </thead>
                 <tbody>
@@ -98,6 +99,17 @@
                       <td>{{ $damage->description }}</td>
                       <td>{{ dateFormat($damage->created_at) }}</td>
                       <td>{{ $damage->numberid ?? '-' }}</td>
+                      @if (permissionCheck('edit'))
+                      <td class="no-print">
+                        @if (!$damage->numberid)
+                          <button type="button" class="btn btn-danger btn-xs js-close-complaint"
+                            data-url="{{ url('letter/complaint/close/'.$damage->uuid) }}"
+                            data-label="{{ $damage->scopename }} · {{ $damage->description }}">Tutup tanpa SPK</button>
+                        @else
+                          <small class="text-muted">Tutup lewat SPK</small>
+                        @endif
+                      </td>
+                      @endif
                     </tr>
                   @endforeach
                 </tbody>
@@ -227,6 +239,9 @@
   </div>
 </div>
  
+@if (permissionCheck('edit'))
+  @include('letter::complaint._close_modal')
+@endif
 @endsection
 @push('extra-scripts')
 <script type="text/javascript">

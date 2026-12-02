@@ -26,6 +26,7 @@ Route::middleware(['auth','has-permission'])->group(function () {
         Route::post('complaint/add', [LetterComplaintController::class, 'addComplaintStore']);
         Route::get('complaint/show/detail/{uuid}', [LetterComplaintController::class, 'detailComplaint']);
         Route::post('complaint/add/createworkorder/{uuid}', [LetterComplaintController::class, 'createWorkorder']);
+        Route::post('complaint/close/{uuid}', [LetterComplaintController::class, 'closeComplaint']);
 
         Route::get('workorder', [LetterWorkorderController::class, 'listWorkorder']);
         Route::get('workorder/show/detail/{uuid}', [LetterWorkorderController::class, 'detailWorkorder']);

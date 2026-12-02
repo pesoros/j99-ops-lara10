@@ -13,17 +13,53 @@ use App\Models\Fcm;
 
 class LetterComplaintController extends Controller
 {
-    public function listComplaint()
+    /** One row per complaint (newest first), not one per bus. */
+    public function listComplaint(Request $request)
     {
+        $closed = $request->query('status') === 'closed';
         $data['title'] = 'Surat keluhan';
-
-        $bus = Bus::getBusList();
-        foreach ($bus as $key => $value) {
-            $value->damages_active = Complaint::getDamagesCount($value->uuid)->counter;
-        }
-        $data['list'] = $bus;
+        $data['closed'] = $closed;
+        $data['list'] = Complaint::getComplaintList($closed);
+        $data['buses'] = Bus::getBusList();
+        $data['actions'] = Complaint::getActions()->whereIn('id', self::CLOSE_ACTIONS);
 
         return view('letter::complaint.index', $data);
+    }
+
+    /** Outcomes a complaint can be closed with: Diperbaiki, Diganti. */
+    public const CLOSE_ACTIONS = [2, 3];
+
+    /**
+     * Closes one complaint without an SPK. A complaint on an active SPK is
+     * left to that SPK, whose close sets done_by_workorder_uuid.
+     */
+    public function closeComplaint(Request $request, $uuid)
+    {
+        $request->validate([
+            'action_status'      => ['required', 'integer', 'in:' . implode(',', self::CLOSE_ACTIONS)],
+            'action_description' => ['required', 'string', 'min:5', 'max:200'],
+        ], [
+            'action_description.required' => 'Keterangan penutupan wajib diisi.',
+            'action_description.min'       => 'Keterangan penutupan minimal 5 karakter.',
+        ]);
+
+        $workorderNumber = Complaint::getActiveWorkorderNumberForDamage($uuid);
+        if ($workorderNumber !== false) {
+            return back()->with('failed', 'Keluhan ini ada di SPK ' . $workorderNumber . '. Tutup melalui SPK tersebut.');
+        }
+
+        $closed = Complaint::closeWithoutWorkorder($uuid, [
+            'action_status'      => (int) $request->action_status,
+            'action_description' => trim($request->action_description),
+            'closed_at'          => now(),
+            'closed_by'          => auth()->user()->uuid,
+        ]);
+
+        if ($closed) {
+            return back()->with('success', 'Keluhan ditutup tanpa SPK.');
+        }
+
+        return back()->with('failed', 'Keluhan tidak ditemukan atau sudah ditutup.');
     }
 
     public function addComplaintStore(Request $request)
@@ -62,6 +98,7 @@ class LetterComplaintController extends Controller
         $data['workorders'] = Complaint::getWorkorderActive($uuid);
         $data['damages'] = Complaint::getDamages($uuid);
         $data['partsscope'] = Complaint::getPartsScope();
+        $data['actions'] = Complaint::getActions()->whereIn('id', self::CLOSE_ACTIONS);
 
         return view('letter::complaint.detail', $data);
     }
