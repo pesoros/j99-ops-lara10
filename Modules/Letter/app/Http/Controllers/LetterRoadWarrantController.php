@@ -335,6 +335,7 @@ class LetterRoadWarrantController extends Controller
         $editRoadWarrant = RoadWarrant::updateRoadWarrant($uuid, $editRoadWarrantData);
 
         if ($editRoadWarrant) {
+            $this->notifyCrew($uuid);
             $categoryname = $category === '1' ? 'AKAP' : 'Pariwisata';
             return back()->with('success', 'Anda berhasil edit data SPJ ' . $categoryname);
         }
@@ -423,6 +424,7 @@ class LetterRoadWarrantController extends Controller
 
         if ($editRoadWarrant) {
             $this->syncCheckpoints($uuid);
+            $this->notifyCrew($uuid);
             return back()->with('success', 'Anda berhasil edit data SPJ AKAP');
         }
 
@@ -442,6 +444,9 @@ class LetterRoadWarrantController extends Controller
                 $editRoadWarrantData = ['status'    =>  3];
         }
         $editRoadWarrant = RoadWarrant::updateRoadWarrant($uuid, $editRoadWarrantData);
+        if ($status === 'active') {
+            $this->notifyCrew($uuid);
+        }
         return back()->with('success', 'Status berhasil dirubah!');
     }
 
@@ -550,6 +555,7 @@ class LetterRoadWarrantController extends Controller
         ];
 
         $editRoadWarrant = RoadWarrant::updateRoadWarrant($uuid, $editRoadWarrantData);
+        $this->notifyCrew($uuid);
 
         if ($request->category == '1') {
             $sendAccurate = $this->accurateTransfer($uuid);
@@ -783,6 +789,24 @@ class LetterRoadWarrantController extends Controller
             }
         } catch (\Exception $e) {
             Log::error('Checkpoint SPJ '.$roadwarrantUuid.' gagal dibuat: '.$e->getMessage());
+        }
+    }
+
+    /**
+     * Tells the SPJ's crew in CrewApp that they are on it (backend
+     * docs/crewapps/ASSIGNMENT_PUSH.md). The backend pushes only once the SPJ is
+     * active and only crew not told yet, so calling it after every save is safe.
+     * Never blocks the SPJ: the backend's cron catches anything missed here.
+     */
+    private function notifyCrew($roadwarrantUuid)
+    {
+        try {
+            $this->client->request('POST', env('BE_BASEURL') . '/crewapp/assignment/notify', [
+                'headers'     => ['X-API-KEY' => env('BE_OPS_API_TOKEN')],
+                'form_params' => ['roadwarrant_uuid' => $roadwarrantUuid],
+            ]);
+        } catch (\Exception $e) {
+            Log::warning('Notif crew SPJ '.$roadwarrantUuid.' gagal dikirim: '.$e->getMessage());
         }
     }
 
