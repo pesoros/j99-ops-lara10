@@ -20,6 +20,19 @@
   </div>
   <!-- /.card-header -->
   <div class="card-body">
+    <form method="GET" action="{{ url('letter/roadwarrant') }}" class="form-inline mb-3">
+      <label class="mr-2" for="filter-from">Tanggal pergi</label>
+      <input type="date" id="filter-from" name="from" value="{{ $filterFrom }}" class="form-control form-control-sm mr-2">
+      <label class="mr-2" for="filter-to">s/d</label>
+      <input type="date" id="filter-to" name="to" value="{{ $filterTo }}" class="form-control form-control-sm mr-2">
+      <button type="submit" class="btn btn-primary btn-sm mr-2">Filter</button>
+      @if ($filterFrom || $filterTo)
+        <a href="{{ url('letter/roadwarrant') }}" class="btn btn-default btn-sm">Reset</a>
+        <span class="ml-3 text-muted">{{ count($list) }} SPJ pada rentang tanggal ini</span>
+      @else
+        <span class="text-muted">Tanpa filter: 1000 SPJ terbaru.</span>
+      @endif
+    </form>
     <table id="datatable-def" class="table table-bordered table-striped">
       <thead>
       <tr>

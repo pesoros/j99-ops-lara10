@@ -25,7 +25,7 @@ class LetterRoadWarrantController extends Controller
         $this->client = new Client(['timeout'  => 2.0]);
     }
 
-    public function listRoadWarrant()
+    public function listRoadWarrant(Request $request)
     {
         $roleInfo = Session('role_info_session');
         $isNeedDraft = false;
@@ -34,7 +34,15 @@ class LetterRoadWarrantController extends Controller
         }
 
         $data['title'] = 'Surat perintah jalan';
-        $list = RoadWarrant::getRoadWarrantList($isNeedDraft);
+        // Filter by the "Tanggal Pergi" (operational date); an invalid date is ignored, not guessed.
+        $from = $this->filterDate($request->query('from'));
+        $to = $this->filterDate($request->query('to'));
+        if ($from !== null && $to !== null && $from > $to) {
+            [$from, $to] = [$to, $from];
+        }
+        $list = RoadWarrant::getRoadWarrantList($isNeedDraft, $from, $to);
+        $data['filterFrom'] = $from;
+        $data['filterTo'] = $to;
 
         foreach ($list as $item) {
             $item->fuels = RoadWarrant::getExpensesByRoadwarrantAndDescription($item->uuid, 'BBM');
@@ -45,6 +53,17 @@ class LetterRoadWarrantController extends Controller
         $data['roleInfo'] = $roleInfo;
 
         return view('letter::roadwarrant.index', $data);
+    }
+
+    /** Y-m-d or null. */
+    private function filterDate($value): ?string
+    {
+        if (!is_string($value) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $value)) {
+            return null;
+        }
+        $date = Carbon::createFromFormat('Y-m-d', $value);
+
+        return $date && $date->format('Y-m-d') === $value ? $value : null;
     }
 
     public function addRoadWarrant($book_uuid)

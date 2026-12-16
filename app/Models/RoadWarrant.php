@@ -9,7 +9,13 @@ use Illuminate\Validation\ValidationException;
 
 class RoadWarrant extends Model
 {
-    public function scopeGetRoadWarrantList($query, $isNeedDraft = true)
+    /**
+     * SPJ list. With $from / $to (Y-m-d, either may be null) only SPJ whose operational dates
+     * overlap that range are returned, without the 1000-row cap: those are the "Tanggal Pergi"
+     * of the list, a single day or "start - finish". An SPJ without a stored departure_date
+     * (older ones) falls back to its first manifest trip date (AKAP) or the booking start (Pariwisata).
+     */
+    public function scopeGetRoadWarrantList($query, $isNeedDraft = true, $from = null, $to = null)
     {
         $query = DB::table("ops_roadwarrant AS roadwarrant")
             ->select(
@@ -28,14 +34,26 @@ class RoadWarrant extends Model
             ->leftJoin("employee_history AS tfto", "tfto.id", "=", "roadwarrant.transferto")
             ->leftJoin("employee_history AS driver_1", "driver_1.id", "=", "roadwarrant.driver_1")
             ->leftJoin("employee_history AS driver_2", "driver_2.id", "=", "roadwarrant.driver_2")
-            ->orderBy('roadwarrant.id', 'DESC')
-            ->take(1000);
+            ->orderBy('roadwarrant.id', 'DESC');
 
         if ($isNeedDraft === false) {
             $query->where('roadwarrant.status', '!=', 0);
         }
 
-        return $query->get();
+        if ($from === null && $to === null) {
+            return $query->take(1000)->get();
+        }
+
+        $start = "COALESCE(NULLIF(LEFT(roadwarrant.departure_date, 10), ''), DATE((SELECT MIN(m.trip_date) FROM manifest m WHERE m.roadwarrant_uuid = roadwarrant.uuid)), DATE(book.start_date))";
+        $end = "COALESCE(NULLIF(RIGHT(roadwarrant.departure_date, 10), ''), {$start})";
+        if ($from !== null) {
+            $query->whereRaw("{$end} >= ?", [$from]);
+        }
+        if ($to !== null) {
+            $query->whereRaw("{$start} <= ?", [$to]);
+        }
+
+        return $query->take(5000)->get();
     }
 
     public function scopeGetRoadWarrant($query, $uuid)
