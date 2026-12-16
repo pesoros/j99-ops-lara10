@@ -110,7 +110,7 @@ class Trip extends Model
                     arrival_loc.ttpg_id
                 FROM trip_assign AS tras
                 JOIN tkt_booking AS tbook
-                    ON tbook.trip_id_no = tras.trip
+                    ON tbook.tras_id = tras.id
                 JOIN tkt_booking_head AS tbookhead
                     ON tbookhead.booking_code = tbook.booking_code
                 JOIN tkt_passenger_pcs AS tps
@@ -177,7 +177,7 @@ class Trip extends Model
             FROM tkt_booking AS tb
             JOIN tkt_passenger_pcs tpp ON tpp.booking_id = tb.id_no
             JOIN tkt_booking_head tbh ON tb.booking_code = tbh.booking_code
-            JOIN trip_assign tras ON tb.trip_id_no = tras.trip
+            JOIN trip_assign tras ON tb.tras_id = tras.id
             JOIN fleet_type ftp ON ftp.id = tpp.fleet_type
             LEFT JOIN manifest mn ON mn.id = tb.tras_id
             LEFT JOIN trip_point tpoint ON tpoint.trip_assign_id = tras.id AND tpoint.dep_point = tb.pickup_trip_location AND tpoint.arr_point = tb.drop_trip_location
