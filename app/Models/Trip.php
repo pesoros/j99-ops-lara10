@@ -166,14 +166,16 @@ class Trip extends Model
 
     public static function getPassengerListCad($date, $trip_id_no, $tras_id_1, $tras_id_2)
     {
+        [$dateFilter, $dateBindings] = self::passengerDateFilter($date, 'tb.booking_date');
+
+        // Same reminder rule as getPassengerList(): rank only this manifest's tickets.
         $query = "
+            WITH passengers AS (
             SELECT tpp.name, tb.booking_code, tb.booking_date, tpp.ticket_number, tpp.seat_number, tpp.phone, rmen.food_name,
             IF(tpp.price > 0, tpp.price, (tb.price / tb.adult)) as price,
             IF(tpp.baggage = 1, 'Bawa', 'Tidak Bawa') as baggage,
             IF(cst.status_name IS NULL, 'Menunggu', cst.status_name) as checkin_status,
-            ftp.type as class, tb.pickup_trip_location, tpoint.dep_time, tb.drop_trip_location, tpoint.arr_time,
-            rem.is_succeed AS reminderSucceed,
-            rem.created_at AS reminder_created_at
+            ftp.type as class, tb.pickup_trip_location, tpoint.dep_time, tb.drop_trip_location, tpoint.arr_time
             FROM tkt_booking AS tb
             JOIN tkt_passenger_pcs tpp ON tpp.booking_id = tb.id_no
             JOIN tkt_booking_head tbh ON tb.booking_code = tbh.booking_code
@@ -184,40 +186,52 @@ class Trip extends Model
             LEFT JOIN resto_menu rmen ON tpp.food = rmen.id
             LEFT JOIN checkin cn ON tpp.ticket_number = cn.ticket_number
             LEFT JOIN checkin_status cst ON cn.status = cst.id
-            LEFT JOIN (
-                SELECT r1.*
-                FROM tkt_reminder r1
-                INNER JOIN (
-                    SELECT ticket_number, MAX(created_at) AS max_created_at
-                    FROM tkt_reminder
-                    GROUP BY ticket_number
-                ) r2 ON r1.ticket_number = r2.ticket_number
-                    AND r1.created_at = r2.max_created_at
-            ) AS rem ON rem.ticket_number = tpp.ticket_number
-            WHERE DATE(tb.booking_date) = :date
+            WHERE {$dateFilter}
             AND tb.trip_id_no = :trip_id_no
             AND (tb.tras_id = :tras_id_1 OR tb.tras_id = :tras_id_2)
             AND tbh.payment_status = 1
             AND tpp.cancel = 0
             GROUP BY tpp.ticket_number
-            ORDER BY tpp.seat_number ASC
+            ),
+            ranked_reminders AS (
+                SELECT
+                    passengers.ticket_number,
+                    reminder.is_succeed,
+                    reminder.created_at,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY passengers.ticket_number
+                        ORDER BY reminder.created_at DESC, reminder.is_succeed DESC
+                    ) AS reminder_rank
+                FROM passengers
+                JOIN tkt_reminder AS reminder
+                    ON reminder.ticket_number = passengers.ticket_number
+                WHERE reminder.created_at IS NOT NULL
+            )
+            SELECT
+                passengers.*,
+                rem.is_succeed AS reminderSucceed,
+                rem.created_at AS reminder_created_at
+            FROM passengers
+            LEFT JOIN ranked_reminders AS rem
+                ON rem.ticket_number = passengers.ticket_number
+                AND rem.reminder_rank = 1
+            ORDER BY passengers.seat_number ASC
         ";
 
         return collect(DB::select($query, [
-            'date'       => $date,
             'trip_id_no' => $trip_id_no,
             'tras_id_1'  => $tras_id_1,
             'tras_id_2'  => $tras_id_2,
-        ]));
+        ] + $dateBindings));
     }
 
-    private static function passengerDateFilter($date): array
+    private static function passengerDateFilter($date, string $column = 'tbook.booking_date'): array
     {
         if (is_string($date) && preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $date) && $date < '9999-12-31') {
             $day = DateTimeImmutable::createFromFormat('!Y-m-d', $date, new DateTimeZone('UTC'));
             if ($day !== false && $day->format('Y-m-d') === $date) {
                 return [
-                    'tbook.booking_date >= :booking_start AND tbook.booking_date < :booking_end',
+                    "{$column} >= :booking_start AND {$column} < :booking_end",
                     [
                         'booking_start' => $day->format('Y-m-d H:i:s'),
                         'booking_end' => $day->modify('+1 day')->format('Y-m-d H:i:s'),
@@ -226,7 +240,7 @@ class Trip extends Model
             }
         }
 
-        return ['DATE(tbook.booking_date) = :booking_date', ['booking_date' => $date]];
+        return ["DATE({$column}) = :booking_date", ['booking_date' => $date]];
     }
 
     public function scopeGetExpensesList($query, $id)
