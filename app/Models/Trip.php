@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use DateTimeImmutable;
+use DateTimeZone;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
 
@@ -81,73 +83,85 @@ class Trip extends Model
 
     public static function getPassengerList($tripAssign, $booking_date)
     {
+        [$dateFilter, $dateBindings] = self::passengerDateFilter($booking_date);
+
+        // Prefer a successful send when reminder timestamps tie to avoid suggesting a resend.
         $query = "
-            SELECT 
-                tps.name,
-                tps.ticket_number,
-                tbook.booking_date,
-                tbook.price,
-                tbook.adult,
-                tps.seat_number,
-                tps.phone,
-                tps.food_served,
-                tbook.pickup_trip_location,
-                tbook.drop_trip_location,
-                tbookhead.booking_code,
-                tbookhead.created_at,
-                tbookhead.note AS note,
-                tpoint.dep_time,
-                tpoint.arr_time,
-                ftype.type AS class,
-                resto.food_name,
-                paymentreg.payment_channel_code AS channel,
-                arrival_loc.ttpg_id,
+            WITH passengers AS (
+                SELECT
+                    tps.name,
+                    tps.ticket_number,
+                    tbook.booking_date,
+                    tbook.price,
+                    tbook.adult,
+                    tps.seat_number,
+                    tps.phone,
+                    tps.food_served,
+                    tbook.pickup_trip_location,
+                    tbook.drop_trip_location,
+                    tbookhead.booking_code,
+                    tbookhead.created_at,
+                    tbookhead.note AS note,
+                    tpoint.dep_time,
+                    tpoint.arr_time,
+                    ftype.type AS class,
+                    resto.food_name,
+                    paymentreg.payment_channel_code AS channel,
+                    arrival_loc.ttpg_id
+                FROM trip_assign AS tras
+                JOIN tkt_booking AS tbook
+                    ON tbook.trip_id_no = tras.trip
+                JOIN tkt_booking_head AS tbookhead
+                    ON tbookhead.booking_code = tbook.booking_code
+                JOIN tkt_passenger_pcs AS tps
+                    ON tps.booking_id = tbook.id_no
+                JOIN fleet_type AS ftype
+                    ON ftype.id = tps.fleet_type
+                LEFT JOIN trip_point AS tpoint
+                    ON tpoint.trip_assign_id = tras.id
+                    AND tpoint.dep_point = tbook.pickup_trip_location
+                    AND tpoint.arr_point = tbook.drop_trip_location
+                LEFT JOIN resto_menu AS resto
+                    ON resto.id = tps.food
+                LEFT JOIN payment_registration AS paymentreg
+                    ON paymentreg.booking_code = tbookhead.booking_code
+                LEFT JOIN trip_location AS arrival_loc
+                    ON arrival_loc.name = tbook.drop_trip_location
+
+                WHERE tbookhead.payment_status = 1
+                AND tps.cancel = 0
+                AND tbook.tras_id = :tripAssign
+                AND {$dateFilter}
+                GROUP BY tps.ticket_number
+            ),
+            ranked_reminders AS (
+                SELECT
+                    passengers.ticket_number,
+                    reminder.is_succeed,
+                    reminder.created_at,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY passengers.ticket_number
+                        ORDER BY reminder.created_at DESC, reminder.is_succeed DESC
+                    ) AS reminder_rank
+                FROM passengers
+                JOIN tkt_reminder AS reminder
+                    ON reminder.ticket_number = passengers.ticket_number
+                WHERE reminder.created_at IS NOT NULL
+            )
+            SELECT
+                passengers.*,
                 rem.is_succeed AS reminderSucceed,
                 rem.created_at AS reminder_created_at
-            FROM trip_assign AS tras
-            JOIN tkt_booking AS tbook
-                ON tbook.trip_id_no = tras.trip
-            JOIN tkt_booking_head AS tbookhead
-                ON tbookhead.booking_code = tbook.booking_code
-            JOIN tkt_passenger_pcs AS tps
-                ON tps.booking_id = tbook.id_no
-            JOIN fleet_type AS ftype
-                ON ftype.id = tps.fleet_type
-            LEFT JOIN trip_point AS tpoint
-                ON tpoint.trip_assign_id = tras.id
-                AND tpoint.dep_point = tbook.pickup_trip_location
-                AND tpoint.arr_point = tbook.drop_trip_location
-            LEFT JOIN resto_menu AS resto
-                ON resto.id = tps.food
-            LEFT JOIN payment_registration AS paymentreg
-                ON paymentreg.booking_code = tbookhead.booking_code
-            LEFT JOIN trip_location AS arrival_loc
-                ON arrival_loc.name = tbook.drop_trip_location
-
-            LEFT JOIN (
-                SELECT r1.*
-                FROM tkt_reminder r1
-                INNER JOIN (
-                    SELECT ticket_number, MAX(created_at) AS max_created_at
-                    FROM tkt_reminder
-                    GROUP BY ticket_number
-                ) r2 ON r1.ticket_number = r2.ticket_number
-                    AND r1.created_at = r2.max_created_at
-            ) AS rem
-                ON rem.ticket_number = tps.ticket_number
-
-            WHERE tbookhead.payment_status = 1
-            AND tps.cancel = 0
-            AND tbook.tras_id = :tripAssign
-            AND DATE(tbook.booking_date) = :booking_date
-            GROUP BY tps.ticket_number 
-            ORDER BY tps.seat_number ASC
+            FROM passengers
+            LEFT JOIN ranked_reminders AS rem
+                ON rem.ticket_number = passengers.ticket_number
+                AND rem.reminder_rank = 1
+            ORDER BY passengers.seat_number ASC
         ";
 
         return collect(DB::select($query, [
             'tripAssign' => $tripAssign,
-            'booking_date' => $booking_date,
-        ]));
+        ] + $dateBindings));
     }
 
     public static function getPassengerListCad($date, $trip_id_no, $tras_id_1, $tras_id_2)
@@ -195,6 +209,24 @@ class Trip extends Model
             'tras_id_1'  => $tras_id_1,
             'tras_id_2'  => $tras_id_2,
         ]));
+    }
+
+    private static function passengerDateFilter($date): array
+    {
+        if (is_string($date) && preg_match('/\A[0-9]{4}-[0-9]{2}-[0-9]{2}\z/', $date) && $date < '9999-12-31') {
+            $day = DateTimeImmutable::createFromFormat('!Y-m-d', $date, new DateTimeZone('UTC'));
+            if ($day !== false && $day->format('Y-m-d') === $date) {
+                return [
+                    'tbook.booking_date >= :booking_start AND tbook.booking_date < :booking_end',
+                    [
+                        'booking_start' => $day->format('Y-m-d H:i:s'),
+                        'booking_end' => $day->modify('+1 day')->format('Y-m-d H:i:s'),
+                    ],
+                ];
+            }
+        }
+
+        return ['DATE(tbook.booking_date) = :booking_date', ['booking_date' => $date]];
     }
 
     public function scopeGetExpensesList($query, $id)
