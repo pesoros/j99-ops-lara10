@@ -765,7 +765,7 @@ class LetterRoadWarrantController extends Controller
     {
         $response = $this->client->request(
             'POST',
-            env('BE_BASEURL') . '/manifest/v3/close',
+            env('BE_BASEURL') . '/v2/ops/roadwarrant/close',
             [
                 'headers'     => ['X-API-KEY' => env('BE_OPS_API_TOKEN')],
                 'form_params' => $raw,
